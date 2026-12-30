@@ -4,6 +4,7 @@ import json
 import os
 import re
 import uuid
+import urllib.request
 from pathlib import Path
 import gradio as gr
 
@@ -11,8 +12,12 @@ from core.consolidator import build_assessment_bundle
 from core.knowledge_base import SecurityKnowledgeBase
 
 ALLOWED_CODE_EXTS = (".html", ".json", ".ejs", ".js")
-MODEL_PATH = Path("models/your-model.gguf")
+MODEL_PATH = Path("models/Qwen2.5-3B-Instruct.Q4_K_M.gguf")
 KB_PATH = Path("data/owasp_kb.json")
+
+LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
+LLM_MODEL = os.environ.get("LLM_MODEL", MODEL_PATH.name)
+LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
 
 SECURITY_SYSTEM_PROMPT = (
     "You are an application security analyst and code reviewer. "
@@ -22,33 +27,6 @@ SECURITY_SYSTEM_PROMPT = (
 )
 
 kb = SecurityKnowledgeBase(kb_path=KB_PATH if KB_PATH.exists() else None)
-
-# Lazy-load llama-cpp-python so UI startup never silently dies on missing weights
-_llm = None
-_llm_error: str | None = None
-
-
-def get_llm():
-    global _llm, _llm_error
-    if _llm is not None:
-        return _llm
-    if _llm_error is not None:
-        return None
-    if not MODEL_PATH.exists():
-        _llm_error = f"Model file not found at `{MODEL_PATH}`."
-        return None
-    try:
-        from llama_cpp import Llama
-        _llm = Llama(
-            model_path=str(MODEL_PATH),
-            n_ctx=8192,
-            n_gpu_layers=-1,
-            verbose=False,
-        )
-        return _llm
-    except Exception as exc:
-        _llm_error = f"Failed to load GGUF model: {exc}"
-        return None
 
 
 def _file_path(f) -> str | None:
@@ -99,26 +77,49 @@ def parse_code_uploads(files) -> tuple[str, list[str]]:
 
 
 def stream_llm_reply(messages: list[dict[str, str]]):
-    llm = get_llm()
-    if llm is None:
-        yield (
-            f"**GGUF runtime not loaded:** {_llm_error or 'Check llama-cpp-python installation.'}\n\n"
-            "Place your `.gguf` file at `models/your-model.gguf` (or update `MODEL_PATH`) to stream live findings."
-        )
-        return
+    endpoint = f"{LLM_BASE_URL.rstrip('/')}/chat/completions"
+    payload = json.dumps({
+        "model": LLM_MODEL,
+        "messages": messages,
+        "max_tokens": 1024,
+        "temperature": 0.2,
+        "stream": True,
+    }).encode("utf-8")
 
-    stream = llm.create_chat_completion(
-        messages=messages,
-        max_tokens=1024,
-        temperature=0.2,
-        stream=True,
-    )
-    partial = ""
-    for chunk in stream:
-        delta = chunk["choices"][0]["delta"]
-        if "content" in delta:
-            partial += delta["content"]
-            yield partial
+    headers = {"Content-Type": "application/json"}
+    if LLM_API_KEY:
+        headers["Authorization"] = f"Bearer {LLM_API_KEY}"
+
+    req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
+
+    try:
+        partial = ""
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            for raw_line in resp:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data: "):
+                    continue
+                data = line[6:]
+                if data == "[DONE]":
+                    break
+                chunk = json.loads(data)
+                delta = chunk.get("choices", [{}])[0].get("delta", {})
+                if "content" in delta:
+                    partial += delta["content"]
+                    yield partial
+        if not partial:
+            yield "Connected to LLM endpoint, but no content tokens were returned."
+    except Exception as exc:
+        model_hint = (
+            f"Found `{MODEL_PATH}` on disk."
+            if MODEL_PATH.exists()
+            else f"Model file not found at `{MODEL_PATH}`."
+        )
+        yield (
+            f"**LLM endpoint unreachable (`{endpoint}`):** {exc}\n\n"
+            f"{model_hint} Start `llama-server` (or your OpenAI-compatible vLLM endpoint) "
+            "and set `LLM_BASE_URL` / `LLM_MODEL` if needed."
+        )
 
 
 def new_session(title: str = "Audit #1") -> dict:
@@ -173,7 +174,8 @@ def run_bundle_review(
     for f in bundle.findings:
         counts[f.status] = counts.get(f.status, 0) + 1
 
-    dfd_note = f"DFD uploaded: {Path(_file_path(dfd_file)).name}" if _file_path(dfd_file) else "No DFD file attached."
+    dfd_path = _file_path(dfd_file)
+    dfd_note = f"DFD uploaded: {Path(dfd_path).name}" if dfd_path else "No DFD file attached."
 
     summary_json = json.dumps(
         {

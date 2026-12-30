@@ -1,0 +1,77 @@
+{
+  "version": "enterprise-summary",
+  "entries": [
+    {
+      "id": "TA0001",
+      "tactic": "Initial Access",
+      "keywords": ["phishing", "public-facing app", "supply chain", "exposed service"],
+      "guidance": "Harden internet-facing services, patch promptly, enforce MFA, and monitor authentication anomalies."
+    },
+    {
+      "id": "TA0002",
+      "tactic": "Execution",
+      "keywords": ["script", "command", "interpreter", "macro"],
+      "guidance": "Restrict script interpreters, enforce application allowlisting, and validate input boundaries."
+    },
+    {
+      "id": "TA0003",
+      "tactic": "Persistence",
+      "keywords": ["startup", "scheduled task", "account", "backdoor"],
+      "guidance": "Audit privileged accounts, restrict startup/service modification rights, and baseline system configs."
+    },
+    {
+      "id": "TA0004",
+      "tactic": "Privilege Escalation",
+      "keywords": ["elevation", "token", "sudo", "misconfiguration"],
+      "guidance": "Apply least privilege, enforce server-side authorization checks, and patch local elevation flaws."
+    },
+    {
+      "id": "TA0005",
+      "tactic": "Defense Evasion",
+      "keywords": ["obfuscation", "logging", "disable security", "masquerading"],
+      "guidance": "Protect telemetry pipelines, centralize immutable logs, and prevent tampering with security controls."
+    },
+    {
+      "id": "TA0006",
+      "tactic": "Credential Access",
+      "keywords": ["brute force", "dumping", "secrets", "tokens"],
+      "guidance": "Eliminate hardcoded secrets, rotate credentials, enforce MFA, and rate-limit auth endpoints."
+    },
+    {
+      "id": "TA0007",
+      "tactic": "Discovery",
+      "keywords": ["enumeration", "scanning", "account discovery", "network mapping"],
+      "guidance": "Limit verbose error responses, segment internal networks, and throttle reconnaissance traffic."
+    },
+    {
+      "id": "TA0008",
+      "tactic": "Lateral Movement",
+      "keywords": ["remote service", "pivoting", "shared credentials"],
+      "guidance": "Segment east-west traffic, isolate administrative interfaces, and restrict session reuse."
+    },
+    {
+      "id": "TA0009",
+      "tactic": "Collection",
+      "keywords": ["archive", "clipboard", "repository", "scraping"],
+      "guidance": "Restrict bulk data exports, enforce object-level access controls, and monitor unusual read volume."
+    },
+    {
+      "id": "TA0010",
+      "tactic": "Exfiltration",
+      "keywords": ["egress", "webhook", "dns tunnel", "upload"],
+      "guidance": "Enforce egress allowlists, inspect outbound transfers, and block unauthorized external channels."
+    },
+    {
+      "id": "TA0011",
+      "tactic": "Command and Control",
+      "keywords": ["c2", "beacon", "proxy", "callback"],
+      "guidance": "Filter outbound domains/IPs, enforce TLS inspection where appropriate, and alert on anomalous beaconing."
+    },
+    {
+      "id": "TA0040",
+      "tactic": "Impact",
+      "keywords": ["ransomware", "dos", "data destruction", "defacement"],
+      "guidance": "Maintain tested offline backups, enforce resource limits, and design for graceful degradation."
+    }
+  ]
+}
