@@ -1,0 +1,65 @@
+{
+  "version": "2026.1",
+  "entries": [
+    {
+      "id": "KB-BAC-01",
+      "title": "Broken Object Level Authorization & Missing Function Checks",
+      "owasp_category": "OWASP Top 10:2025 - Broken Access Control",
+      "wstg_ref": "WSTG-ATHZ-01, WSTG-ATHZ-04",
+      "cwes": ["284", "639", "862", "863"],
+      "stride": ["Elevation of Privilege", "Information Disclosure"],
+      "keywords": ["idor", "authorization", "access control", "role", "ownership", "admin"],
+      "guidance": "Enforce server-side session/RBAC and record-ownership checks on every route and query; never rely on UI hiding or client-supplied user IDs."
+    },
+    {
+      "id": "KB-INJ-SQL",
+      "title": "SQL Injection & Dynamic Query Concatenation",
+      "owasp_category": "OWASP Top 10:2025 - Injection",
+      "wstg_ref": "WSTG-INPV-05",
+      "cwes": ["89", "564"],
+      "stride": ["Tampering", "Information Disclosure"],
+      "keywords": ["sql", "sqli", "mariadb", "mysql", "prepared", "union", "query"],
+      "guidance": "Use parameterized queries/prepared statements for all SQL inputs, restrict DB user privileges (no DDL/file writes for app accounts), and audit raw query helpers."
+    },
+    {
+      "id": "KB-INJ-XSS",
+      "title": "Cross-Site Scripting & Template Injection",
+      "owasp_category": "OWASP Top 10:2025 - Injection",
+      "wstg_ref": "WSTG-INPV-01, WSTG-INPV-02",
+      "cwes": ["79", "80", "1336"],
+      "stride": ["Tampering", "Spoofing"],
+      "keywords": ["xss", "ejs", "innerhtml", "csp", "reflected", "stored", "dom"],
+      "guidance": "Default to context-aware auto-escaping (avoid raw unescaped template tags like EJS `<%- %>` unless sanitized), enforce a strict CSP, and sanitize HTML at write/render boundaries."
+    },
+    {
+      "id": "KB-CSRF-01",
+      "title": "Cross-Site Request Forgery on State-Changing Routes",
+      "owasp_category": "OWASP Top 10:2025 - Broken Access Control",
+      "wstg_ref": "WSTG-SESS-05",
+      "cwes": ["352"],
+      "stride": ["Tampering"],
+      "keywords": ["csrf", "cookie", "samesite", "token", "state-changing"],
+      "guidance": "Require per-session anti-CSRF tokens on state-changing POST/PUT/DELETE endpoints and set `SameSite=Lax` or `Strict` on session cookies."
+    },
+    {
+      "id": "KB-CRYPTO-01",
+      "title": "Hardcoded Secrets & Weak Session/TLS Configuration",
+      "owasp_category": "OWASP Top 10:2025 - Cryptographic Failures",
+      "wstg_ref": "WSTG-CRYP-01, WSTG-SESS-03",
+      "cwes": ["319", "614", "798", "1004"],
+      "stride": ["Information Disclosure", "Spoofing"],
+      "keywords": ["secret", "api key", "httponly", "secure flag", "tls", "https", "session"],
+      "guidance": "Move credentials and signing keys to environment/secret stores, rotate session IDs after login, and set `HttpOnly`, `Secure`, and HSTS headers."
+    },
+    {
+      "id": "KB-MISCONF-01",
+      "title": "Missing Security Headers & Verbose Error Exposure",
+      "owasp_category": "OWASP Top 10:2025 - Security Misconfiguration",
+      "wstg_ref": "WSTG-CONF-07, WSTG-ERRH-01",
+      "cwes": ["16", "209", "693"],
+      "stride": ["Information Disclosure"],
+      "keywords": ["helmet", "x-frame-options", "nosniff", "stack trace", "cors", "zap"],
+      "guidance": "Enable baseline hardening headers (e.g., Helmet defaults), suppress stack traces and internal paths in production responses, and restrict CORS origins."
+    }
+  ]
+}
