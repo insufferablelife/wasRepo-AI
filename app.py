@@ -11,9 +11,16 @@ import gradio as gr
 from core.consolidator import build_assessment_bundle
 from core.knowledge_base import SecurityKnowledgeBase
 
+try:
+    from core.mitre_loader import MitreAttackCatalog
+except ImportError:
+    MitreAttackCatalog = None  # type: ignore[assignment]
+
 ALLOWED_CODE_EXTS = (".html", ".json", ".ejs", ".js")
 MODEL_PATH = Path("models/Qwen2.5-3B-Instruct.Q4_K_M.gguf")
 KB_PATH = Path("data/owasp_kb.json")
+MITRE_CACHE_PATH = Path("data/cache/enterprise-attack.json")
+MITRE_AUTO_DOWNLOAD = os.environ.get("MITRE_AUTO_DOWNLOAD", "0").lower() in ("1", "true", "yes")
 
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
 LLM_MODEL = os.environ.get("LLM_MODEL", MODEL_PATH.name)
@@ -22,11 +29,93 @@ LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
 SECURITY_SYSTEM_PROMPT = (
     "You are an application security analyst and code reviewer. "
     "Analyze source code (.js, .ejs, .html), threat models, manual validations, and OWASP ZAP reports. "
-    "Identify concrete vulnerabilities, weak mitigations, STRIDE and OWASP Top 10:2025 mappings, "
+    "Identify concrete vulnerabilities, weak mitigations, STRIDE, OWASP Top 10:2025, and MITRE ATT&CK mappings, "
     "risk suggestions, and remediation steps. Separate confirmed evidence from assumptions."
 )
 
+STRIDE_TO_TACTICS: dict[str, tuple[str, ...]] = {
+    "spoofing": ("initial-access", "credential-access"),
+    "tampering": ("execution", "persistence", "defense-evasion"),
+    "repudiation": ("defense-evasion",),
+    "information disclosure": ("discovery", "collection", "exfiltration"),
+    "denial of service": ("impact",),
+    "elevation of privilege": ("privilege-escalation", "lateral-movement"),
+}
+
 kb = SecurityKnowledgeBase(kb_path=KB_PATH if KB_PATH.exists() else None)
+
+_mitre_catalog = None
+_mitre_loaded = False
+_mitre_status = "Not loaded"
+
+
+def get_mitre_context(bundle, limit: int = 8) -> str:
+    """Load cached MITRE ATT&CK STIX data and format techniques matching the bundle."""
+    global _mitre_catalog, _mitre_loaded, _mitre_status
+
+    if MitreAttackCatalog is None:
+        return "MITRE ATT&CK context unavailable (`core/mitre_loader.py` not found)."
+
+    if not _mitre_loaded:
+        _mitre_loaded = True
+        try:
+            catalog = MitreAttackCatalog(cache_path=MITRE_CACHE_PATH)
+            catalog.load(auto_download=MITRE_AUTO_DOWNLOAD)
+            _mitre_catalog = catalog
+            _mitre_status = f"Loaded {len(catalog.techniques)} techniques"
+        except Exception as exc:
+            _mitre_catalog = None
+            _mitre_status = f"Unavailable ({exc})"
+
+    if _mitre_catalog is None or not _mitre_catalog.techniques:
+        return (
+            f"MITRE ATT&CK context skipped ({_mitre_status}). "
+            f"Place STIX bundle at `{MITRE_CACHE_PATH}` or set `MITRE_AUTO_DOWNLOAD=1`."
+        )
+
+    tactics: set[str] = set()
+    keywords: set[str] = set()
+    components: set[str] = set()
+
+    for boundary in bundle.trust_boundaries:
+        for part in re.split(r"->|,", boundary):
+            cleaned = part.strip().lower()
+            if cleaned:
+                components.add(cleaned)
+
+    for token in re.findall(r"[a-z0-9_-]{3,}", bundle.architecture_summary.lower()):
+        if token in {"express", "node", "mariadb", "mysql", "api", "jwt", "auth", "cookie", "webhook", "proxy"}:
+            components.add(token)
+
+    for f in bundle.findings:
+        if f.stride_category:
+            tactics.update(STRIDE_TO_TACTICS.get(f.stride_category.strip().lower(), ()))
+        if f.endpoint_or_component:
+            components.add(f.endpoint_or_component.lower())
+        for kw in re.findall(r"[a-z0-9_-]{4,}", f"{f.title} {f.evidence}".lower()):
+            if kw not in {"this", "that", "with", "from", "have", "been", "alert", "found"}:
+                keywords.add(kw)
+
+    if not tactics:
+        tactics = {"initial-access", "execution", "credential-access", "privilege-escalation"}
+
+    matches = _mitre_catalog.filter_techniques(
+        tactics=sorted(tactics),
+        platforms_or_components=list(components)[:12],
+        keywords=list(keywords)[:15],
+        limit=limit,
+    )
+    if not matches:
+        return f"MITRE ATT&CK ({_mitre_status}): No direct technique matches."
+
+    lines = [f"### Relevant MITRE ATT&CK Techniques ({_mitre_status})"]
+    for tech in matches:
+        tactic_str = ", ".join(tech.tactics) if tech.tactics else "n/a"
+        desc = tech.description[:150].rstrip()
+        if len(tech.description) > 150:
+            desc += "..."
+        lines.append(f"- **[{tech.technique_id}] {tech.name}** ({tactic_str}): {desc}")
+    return "\n".join(lines)
 
 
 def _file_path(f) -> str | None:
@@ -117,8 +206,8 @@ def stream_llm_reply(messages: list[dict[str, str]]):
         )
         yield (
             f"**LLM endpoint unreachable (`{endpoint}`):** {exc}\n\n"
-            f"{model_hint} Start `llama-server` (or your OpenAI-compatible vLLM endpoint) "
-            "and set `LLM_BASE_URL` / `LLM_MODEL` if needed."
+            f"{model_hint} Start Ollama (`ollama serve`, `LLM_BASE_URL=http://127.0.0.1:11434/v1`) "
+            "or `llama-server` and set `LLM_MODEL` if needed."
         )
 
 
@@ -170,6 +259,7 @@ def run_bundle_review(
     )
 
     kb_context = kb.format_prompt_context(bundle)
+    mitre_context = get_mitre_context(bundle)
     counts = {"resolved": 0, "persistent": 0, "new": 0, "manual_only": 0}
     for f in bundle.findings:
         counts[f.status] = counts.get(f.status, 0) + 1
@@ -193,7 +283,7 @@ def run_bundle_review(
         "business impact, and prioritized actions."
         if bundle.audience == "top_management"
         else "Write a technical review for a Security Engineer: missing threats, weak mitigations, "
-        "STRIDE mapping, OWASP Top 10:2025 mapping, risk suggestions, and remediation review."
+        "STRIDE, OWASP Top 10:2025, and MITRE ATT&CK mappings, risk suggestions, and remediation review."
     )
 
     user_display = f"Consolidated assessment ({len(bundle.findings)} findings, audience: {audience}). {dfd_note}"
@@ -202,6 +292,7 @@ def run_bundle_review(
         f"Architecture: {bundle.architecture_summary}\n"
         f"{dfd_note}\n\n"
         f"{kb_context}\n\n"
+        f"{mitre_context}\n\n"
         f"Consolidated Bundle:\n```json\n{summary_json}\n```"
     )
 
@@ -274,6 +365,7 @@ with gr.Blocks(title="Security Review Assistant") as demo:
 
         with gr.Column(scale=4):
             gr.Markdown("## Security Review Assistant")
+            gr.Markdown(f"Endpoint: `{LLM_BASE_URL}` | Model: `{LLM_MODEL}`")
 
             with gr.Tabs():
                 with gr.Tab("1. Assessment Intake"):
